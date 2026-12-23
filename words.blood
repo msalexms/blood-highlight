@@ -1,0 +1,157 @@
+/// Keywords and literal words of each language.
+namespace highlight
+
+fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        out.push_byte(if c >= 'A' && c <= 'Z' { c + 32u8 } else { c })
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn is_literal(lang: Lang, word: str) -> bool {
+    if lang == .Ini {
+        return match word {
+            "true" | "false" | "yes" | "no" | "on" | "off" | "null" | "none" => true,
+            _ => false,
+        }
+    }
+    match word {
+        "true" | "false" => true,
+        "null" | "None" | "True" | "False" | "nil" | "undefined" => lang != .Blood,
+        _ => false,
+    }
+}
+
+fn is_scalar_type(word: str) -> bool {
+    match word {
+        "bool" | "str" | "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "f16"
+        | "f32" | "f64" => true,
+        _ => false,
+    }
+}
+
+fn is_keyword(lang: Lang, word: str) -> bool {
+    match lang {
+        .Rust => match word {
+            "as" | "async" | "await" | "break" | "const" | "continue" | "crate" | "dyn" | "else"
+            | "enum" | "extern" | "fn" | "for" | "if" | "impl" | "in" | "let" | "loop" | "match"
+            | "mod" | "move" | "mut" | "pub" | "ref" | "return" | "self" | "Self" | "static"
+            | "struct" | "super" | "trait" | "type" | "unsafe" | "use" | "where" | "while" => true,
+            _ => false,
+        },
+        .Blood => match word {
+            "fn" | "struct" | "enum" | "trait" | "impl" | "service" | "layer" | "bundle" | "type"
+            | "test" | "prop" | "namespace" | "pub" | "priv" | "mut" | "move" | "view" | "linear"
+            | "shareable" | "extern" | "default" | "dyn" | "if" | "else" | "match" | "loop"
+            | "while" | "for" | "in" | "continue" | "return" | "break" | "try" | "catch" | "defer"
+            | "errdefer" | "provide" | "let" | "const" | "requires" | "ensures" | "needs" | "fails"
+            | "where" | "from" | "is" | "assert" | "fail" | "quote" | "self" | "Self" => true,
+            _ => false,
+        },
+        .Python => match word {
+            "and" | "as" | "assert" | "async" | "await" | "break" | "class" | "continue" | "def"
+            | "del" | "elif" | "else" | "except" | "finally" | "for" | "from" | "global" | "if"
+            | "import" | "in" | "is" | "lambda" | "nonlocal" | "not" | "or" | "pass" | "raise"
+            | "return" | "try" | "while" | "with" | "yield" | "self" | "match" | "case" => true,
+            _ => false,
+        },
+        .JavaScript => match word {
+            "async" | "await" | "break" | "case" | "catch" | "class" | "const" | "continue"
+            | "debugger" | "default" | "delete" | "do" | "else" | "export" | "extends" | "finally"
+            | "for" | "function" | "if" | "import" | "in" | "instanceof" | "let" | "new" | "of"
+            | "return" | "static" | "super" | "switch" | "this" | "throw" | "try" | "typeof"
+            | "var" | "void" | "while" | "with" | "yield" | "interface" | "type" | "enum"
+            | "implements" | "public" | "private" | "protected" | "readonly" | "namespace"
+            | "declare" | "abstract" | "as" => true,
+            _ => false,
+        },
+        .Shell => match word {
+            "if" | "then" | "else" | "elif" | "fi" | "for" | "while" | "until" | "do" | "done"
+            | "case" | "esac" | "in" | "function" | "return" | "exit" | "local" | "export"
+            | "readonly" | "source" | "echo" | "cd" | "set" | "unset" | "shift" | "trap" | "eval"
+            | "exec" | "sudo" | "alias" => true,
+            _ => false,
+        },
+        .Nginx => match word {
+            "server" | "location" | "listen" | "server_name" | "root" | "index" | "proxy_pass"
+            | "upstream" | "include" | "return" | "rewrite" | "if" | "set" | "worker_processes"
+            | "events" | "http" | "ssl_certificate" | "ssl_certificate_key" | "add_header"
+            | "try_files" | "error_page" | "access_log" | "error_log" => true,
+            _ => false,
+        },
+        .Css => match word {
+            "@media" | "@import" | "@keyframes" | "@font-face" | "important" | "var" | "calc"
+            | "url" => true,
+            _ => false,
+        },
+        .Go => match word {
+            "break" | "case" | "chan" | "const" | "continue" | "default" | "defer" | "else"
+            | "fallthrough" | "for" | "func" | "go" | "goto" | "if" | "import" | "interface"
+            | "map" | "package" | "range" | "return" | "select" | "struct" | "switch" | "type"
+            | "var" => true,
+            _ => false,
+        },
+        .C => is_c_keyword(word),
+        .Java => is_c_keyword(word),
+        .Php => match word {
+            "function" | "class" | "public" | "private" | "protected" | "static" | "if" | "else"
+            | "elseif" | "foreach" | "for" | "while" | "return" | "echo" | "namespace" | "use"
+            | "new" | "try" | "catch" | "throw" | "require" | "include" | "require_once"
+            | "include_once" | "const" | "extends" => true,
+            _ => false,
+        },
+        // SQL ignores case.
+        .Sql => match ascii_lower(word) {
+            "select" | "from" | "where" | "insert" | "into" | "values" | "update" | "set"
+            | "delete" | "create" | "table" | "alter" | "drop" | "index" | "join" | "left"
+            | "right" | "inner" | "outer" | "on" | "and" | "or" | "not" | "null" | "group" | "by"
+            | "order" | "having" | "limit" | "offset" | "as" | "distinct" | "union" | "primary"
+            | "key" | "foreign" | "references" | "default" | "unique" | "begin" | "commit"
+            | "rollback" | "view" | "in" | "like" | "is" | "between" => true,
+            _ => false,
+        },
+        .Lua => match word {
+            "and" | "break" | "do" | "else" | "elseif" | "end" | "for" | "function" | "if" | "in"
+            | "local" | "not" | "or" | "repeat" | "return" | "then" | "until" | "while" => true,
+            _ => false,
+        },
+        .Dockerfile => match word {
+            "FROM" | "RUN" | "CMD" | "LABEL" | "EXPOSE" | "ENV" | "ADD" | "COPY" | "ENTRYPOINT"
+            | "VOLUME" | "USER" | "WORKDIR" | "ARG" | "ONBUILD" | "STOPSIGNAL" | "HEALTHCHECK"
+            | "SHELL" | "AS" => true,
+            _ => false,
+        },
+        .Make => match word {
+            "ifeq" | "ifneq" | "ifdef" | "ifndef" | "else" | "endif" | "include" | "define"
+            | "endef" | "export" | ".PHONY" => true,
+            _ => false,
+        },
+        .Generic => match word {
+            "if" | "else" | "elif" | "for" | "foreach" | "while" | "do" | "return" | "function"
+            | "func" | "fn" | "def" | "class" | "struct" | "enum" | "import" | "from" | "export"
+            | "const" | "let" | "var" | "new" | "try" | "catch" | "except" | "finally" | "throw"
+            | "switch" | "case" | "default" | "break" | "continue" | "public" | "private"
+            | "static" | "void" | "int" | "string" | "bool" | "in" | "is" | "not" | "and" | "or"
+            | "end" | "then" | "fi" | "done" | "echo" | "set" | "get" | "use" | "with" | "as"
+            | "type" | "interface" | "package" | "module" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn is_c_keyword(word: str) -> bool {
+    match word {
+        "if" | "else" | "for" | "while" | "do" | "switch" | "case" | "default" | "break"
+        | "continue" | "return" | "goto" | "struct" | "union" | "enum" | "typedef" | "static"
+        | "const" | "extern" | "volatile" | "sizeof" | "void" | "int" | "char" | "short" | "long"
+        | "float" | "double" | "unsigned" | "signed" | "class" | "public" | "private"
+        | "protected" | "virtual" | "namespace" | "using" | "template" | "typename" | "new"
+        | "delete" | "try" | "catch" | "throw" | "inline" | "auto" | "bool" | "this" => true,
+        _ => false,
+    }
+}

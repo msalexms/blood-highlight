@@ -1,0 +1,5 @@
+/// Line-based syntax highlighting: language detection and coloured spans.
+Package {
+    name: "highlight"
+    src: "."
+}

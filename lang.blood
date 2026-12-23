@@ -1,0 +1,235 @@
+/// The languages and how a file's one is told.
+namespace highlight
+
+@derive(Copy, std.Eq)
+pub enum Lang {
+    Rust
+    Python
+    JavaScript
+    Json
+    Toml
+    Yaml
+    Shell
+    Ini
+    Nginx
+    Markdown
+    Html
+    Css
+    Go
+    C
+    Java
+    Php
+    Sql
+    Lua
+    Dockerfile
+    Make
+    Blood
+    Generic
+    Log
+    Plain
+}
+
+/// A short stable name such as `"rust"`.
+pub fn Lang.id(l: Lang) -> str {
+    match l {
+        .Rust => "rust",
+        .Python => "python",
+        .JavaScript => "javascript",
+        .Json => "json",
+        .Toml => "toml",
+        .Yaml => "yaml",
+        .Shell => "shell",
+        .Ini => "ini",
+        .Nginx => "nginx",
+        .Markdown => "markdown",
+        .Html => "html",
+        .Css => "css",
+        .Go => "go",
+        .C => "c",
+        .Java => "java",
+        .Php => "php",
+        .Sql => "sql",
+        .Lua => "lua",
+        .Dockerfile => "dockerfile",
+        .Make => "make",
+        .Blood => "blood",
+        .Generic => "generic",
+        .Log => "log",
+        .Plain => "plain",
+    }
+}
+
+/// The language a lowercase extension belongs to.
+fn by_extension(ext: str) -> Option<Lang> {
+    let l: Lang = match ext {
+        "rs" => .Rust,
+        "py" | "pyw" | "pyi" => .Python,
+        "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" => .JavaScript,
+        "json" | "jsonc" | "json5" | "geojson" | "webmanifest" => .Json,
+        "toml" | "lock" => .Toml,
+        "yml" | "yaml" => .Yaml,
+        "sh" | "bash" | "zsh" | "fish" | "profile" | "bashrc" | "zshrc" => .Shell,
+        "conf" | "ini" | "cfg" | "service" | "timer" | "socket" | "properties" | "env"
+        | "desktop" | "repo" => .Ini,
+        "nginx" => .Nginx,
+        "md" | "markdown" | "mdx" => .Markdown,
+        "html" | "htm" | "xml" | "svg" | "xhtml" | "vue" | "plist" | "xaml" | "csproj" => .Html,
+        "css" | "scss" | "sass" | "less" => .Css,
+        "go" | "mod" | "sum" => .Go,
+        "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "ino" => .C,
+        "java" | "cs" | "kt" | "kts" | "swift" | "scala" | "dart" => .Java,
+        "php" | "phtml" => .Php,
+        "sql" => .Sql,
+        "lua" => .Lua,
+        "dockerfile" => .Dockerfile,
+        "makefile" | "mk" | "mak" => .Make,
+        "blood" => .Blood,
+        "log" | "out" | "err" | "trace" => .Log,
+        "txt" | "text" | "csv" | "tsv" => .Plain,
+        _ => return .None,
+    }
+    .Some(l)
+}
+
+/// The language of a file, from its name or path and, when that says nothing, from `content`
+/// (its first 4096 bytes are looked at). Unrecognised files get [[highlight.Lang.Generic]].
+pub fn detect(file_name: str, content: str) -> Lang {
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < file_name.len() {
+        let c = file_name.byte(i)
+        if c == '/' || c == '\\' {
+            start = i + 1
+        }
+        i += 1
+    }
+    let base: str = file_name[start..file_name.len()].clone()
+    let name = ascii_lower(base)
+    if name == "dockerfile" || name.starts_with("dockerfile.") {
+        return .Dockerfile
+    }
+    if name == "makefile" || name == "gnumakefile" {
+        return .Make
+    }
+    if name.ends_with(".conf") && name.contains("nginx") {
+        return .Nginx
+    }
+    let after_dot: u64 = 0
+    let k: u64 = 0
+    while k < name.len() {
+        if name.byte(k) == '.' {
+            after_dot = k + 1
+        }
+        k += 1
+    }
+    // Dotfiles such as `.bashrc`, `.env` or `.gitconfig`.
+    if after_dot == 1 {
+        return match name[1..name.len()] {
+            "bashrc" | "zshrc" | "profile" | "bash_profile" | "zprofile" => .Shell,
+            _ => .Ini,
+        }
+    }
+    // With no dot the whole name is tried as an extension.
+    let ext: str = name[after_dot..name.len()].clone()
+    by_extension(ext) ?? (sniff(content) ?? .Generic)
+}
+
+/// Guesses from the beginning of a file.
+fn sniff(content: str) -> Option<Lang> {
+    let end = std.num.min(content.len(), 4096)
+    end = content.floor_char_boundary(end)
+    let start: u64 = 0
+    if content.starts_with("\u{feff}") {
+        start = 3
+    }
+    while start < end && is_blank(content.byte(start)) {
+        start += 1
+    }
+    if start >= end {
+        return .None
+    }
+    let t: str = content[start..end].clone()
+    let lines = t.split("\n")
+    if t.starts_with("#!") {
+        let first: str = lines[0].clone()
+        let l: Lang = if first.contains("python") {
+            .Python
+        } else if first.contains("node") || first.contains("deno") || first.contains("bun") {
+            .JavaScript
+        } else if first.contains("php") {
+            .Php
+        } else if first.contains("lua") {
+            .Lua
+        } else {
+            .Shell
+        }
+        return .Some(l)
+    }
+    let head: str = t[0..t.floor_char_boundary(std.num.min(t.len(), 16))].clone()
+    let low = ascii_lower(head)
+    if low.starts_with("<?xml") || low.starts_with("<!doctype") || low.starts_with("<html") {
+        return .Some(.Html)
+    }
+    if t.starts_with("<") && t.contains("</") {
+        return .Some(.Html)
+    }
+    if (t.starts_with("{") || t.starts_with("[")) && t.contains("\":") {
+        return .Some(.Json)
+    }
+    let total: u64 = 0
+    let yaml: u64 = 0
+    let kv: u64 = 0
+    let section = false
+    let seen: u64 = 0
+    for raw in lines {
+        seen += 1
+        if seen > 60 {
+            break
+        }
+        let l: str = raw.trim()
+        if l.is_empty() || l.starts_with("#") || l.starts_with(";") {
+            continue
+        }
+        total += 1
+        if l.starts_with("[") && l.ends_with("]") && !l.contains(" ") {
+            section = true
+            continue
+        }
+        if is_yaml_line(l) {
+            yaml += 1
+        }
+        if is_assignment(l) {
+            kv += 1
+        }
+    }
+    if t.starts_with("---\n") || (total >= 2 && yaml * 10 >= total * 6) {
+        return .Some(.Yaml)
+    }
+    if (section && kv > 0) || (total >= 2 && kv * 10 >= total * 6) {
+        return .Some(.Ini)
+    }
+    .None
+}
+
+fn is_name_byte(c: u8) -> bool {
+    is_ident_part(c) || c == '-' || c == '.'
+}
+
+/// `key:` or `- key: value`.
+fn is_yaml_line(l: str) -> bool {
+    let from: u64 = if l.starts_with("- ") { 2 } else { 0 }
+    let k = from
+    while k < l.len() && is_name_byte(l.byte(k)) {
+        k += 1
+    }
+    k > from && k < l.len() && l.byte(k) == ':' && (k + 1 == l.len() || l.byte(k + 1) == ' ')
+}
+
+/// `key = value`.
+fn is_assignment(l: str) -> bool {
+    let k: u64 = 0
+    while k < l.len() && (is_name_byte(l.byte(k)) || l.byte(k) == ' ') {
+        k += 1
+    }
+    k > 0 && k < l.len() && l.byte(k) == '=' && l.byte(0) != ' '
+}

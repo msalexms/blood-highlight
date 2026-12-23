@@ -1,0 +1,204 @@
+/// Line-based syntax highlighting.
+///
+/// Give [[highlight.line]] one line (without its line break) and the state returned for the
+/// line above; it returns the spans of the line and the state for the next one. Spans are in
+/// order, never overlap, lie on UTF-8 boundaries and together cover the whole line.
+namespace highlight
+
+/// What a span is. Colours are the caller's choice.
+@derive(Copy, std.Eq)
+pub enum Kind {
+    Text
+    Comment
+    String
+    Number
+    Keyword
+    Func
+    Type
+    Key
+    Punct
+    Heading
+    Error
+    Warn
+    Ok
+}
+
+/// `text[start..end]` is of one kind.
+@derive(Copy)
+pub struct Span {
+    start: u64
+    end: u64
+    kind: Kind
+}
+
+const NORMAL: u8 = 0
+/// In a block comment; `count` is the nesting depth.
+const COMMENT: u8 = 1
+/// In a quoted string that runs past its line.
+const STRING: u8 = 2
+/// In a triple-quoted string.
+const TRIPLE: u8 = 3
+/// In a raw string closed by a quote and `count` hashes.
+const RAW: u8 = 4
+/// In a Markdown code fence.
+const FENCE: u8 = 5
+/// Inside a markup tag, after its name.
+const TAG: u8 = 6
+/// Inside a quoted attribute value of a tag.
+const TAG_STRING: u8 = 7
+
+/// What a line inherits from the lines above it.
+@derive(Copy, std.Eq)
+pub struct State {
+    priv mode: u8
+    priv quote: u8
+    priv count: u32
+}
+
+/// The state before the first line.
+pub fn State.start() -> State {
+    State { mode: NORMAL, quote: 0, count: 0 }
+}
+
+fn state_of(mode: u8, quote: u8, count: u32) -> State {
+    State { mode, quote, count }
+}
+
+/// Collects spans, joining neighbours of one kind. `keep` is false when only the state is
+/// wanted.
+struct Out {
+    spans: Vec<Span>
+    keep: bool
+}
+
+fn Out.push(mut o: Out, start: u64, end: u64, kind: Kind) {
+    if !o.keep || end <= start {
+        return
+    }
+    let n = o.spans.len()
+    if n > 0 {
+        let last = o.spans[n - 1]
+        if last.kind == kind && last.end == start {
+            o.spans[n - 1] = Span { start: last.start, end, kind }
+            return
+        }
+    }
+    o.spans.push(Span { start, end, kind })
+}
+
+/// The spans of one line and the state for the next.
+pub fn line(lang: Lang, text: str, state: State) -> (Vec<Span>, State) {
+    let out = Out { spans: [], keep: true }
+    let next = scan(lang, text, state, mut out)
+    let Out { spans, .. } = out
+    (spans, next)
+}
+
+/// Only the state for the next line: what [[highlight.line]] returns, without the spans.
+pub fn advance(lang: Lang, text: str, state: State) -> State {
+    if !lang.is_stateful() {
+        return State.start()
+    }
+    let out = Out { spans: [], keep: false }
+    scan(lang, text, state, mut out)
+}
+
+/// Whether a line of this language can depend on the lines above it.
+pub fn Lang.is_stateful(l: Lang) -> bool {
+    match l {
+        .Plain => false,
+        .Log => false,
+        _ => true,
+    }
+}
+
+fn scan(lang: Lang, text: str, state: State, mut out: Out) -> State {
+    let bytes = std.bytes.of_str(text)
+    let b = bytes.view_of()
+    match lang {
+        .Plain => {
+            out.push(0, b.len, .Text)
+            State.start()
+        },
+        .Log => {
+            scan_log(mut out, text, b)
+            State.start()
+        },
+        .Markdown => scan_markdown(mut out, b, state),
+        .Html => scan_markup(mut out, b, state),
+        _ => scan_code(mut out, lang, text, b, state),
+    }
+}
+
+fn is_blank(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+fn is_digit(c: u8) -> bool {
+    c >= '0' && c <= '9'
+}
+
+fn is_alpha(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+fn is_alnum(c: u8) -> bool {
+    is_alpha(c) || is_digit(c)
+}
+
+/// Every byte of a non-ASCII character counts, so a word never ends inside one.
+fn is_ident_start(c: u8) -> bool {
+    is_alpha(c) || c == '_' || c >= 0x80
+}
+
+fn is_ident_part(c: u8) -> bool {
+    is_alnum(c) || c == '_' || c >= 0x80
+}
+
+/// The end of the character starting at `i`.
+fn char_end(b: [u8], i: u64) -> u64 {
+    let e = i + 1
+    while e < b.len && (b[e] & 0xC0) == 0x80 {
+        e += 1
+    }
+    e
+}
+
+fn at_is(b: [u8], i: u64, c: u8) -> bool {
+    i < b.len && b[i] == c
+}
+
+fn starts_at(b: [u8], i: u64, pat: str) -> bool {
+    let n = pat.len()
+    if i + n > b.len {
+        return false
+    }
+    let k: u64 = 0
+    while k < n {
+        if b[i + k] != pat.byte(k) {
+            return false
+        }
+        k += 1
+    }
+    true
+}
+
+/// Where `pat` next starts at or after `i`.
+fn find_at(b: [u8], i: u64, pat: str) -> Option<u64> {
+    let k = i
+    while k + pat.len() <= b.len {
+        if starts_at(b, k, pat) {
+            return .Some(k)
+        }
+        k += 1
+    }
+    .None
+}
+
+fn skip_spaces(b: [u8], i: u64) -> u64 {
+    let k = i
+    while k < b.len && (b[k] == ' ' || b[k] == '\t') {
+        k += 1
+    }
+    k
+}

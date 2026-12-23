@@ -1,0 +1,317 @@
+/// Markdown, markup and logs.
+namespace highlight
+
+fn scan_markdown(mut out: Out, b: [u8], state: State) -> State {
+    let n = b.len
+    let indent: u64 = 0
+    while indent < n && is_blank(b[indent]) {
+        indent += 1
+    }
+    let fenced = state.mode == FENCE
+    if starts_at(b, indent, "```") || starts_at(b, indent, "~~~") {
+        out.push(0, n, .Comment)
+        return if fenced { State.start() } else { state_of(FENCE, 0, 0) }
+    }
+    if fenced {
+        out.push(0, n, .String)
+        return state
+    }
+    if at_is(b, indent, '#') {
+        out.push(0, n, .Heading)
+    } else if at_is(b, indent, '>') {
+        out.push(0, n, .Comment)
+    } else {
+        let k: u64 = 0
+        if (at_is(b, indent, '-') || at_is(b, indent, '*') || at_is(b, indent, '+')) && at_is(b, indent + 1, ' ') {
+            out.push(0, indent, .Text)
+            out.push(indent, indent + 1, .Keyword)
+            k = indent + 1
+        }
+        // Inline `code`.
+        let seg = k
+        while k < n {
+            if b[k] == '`' {
+                if find_at(b, k + 1, "`") is .Some(close) {
+                    out.push(seg, k, .Text)
+                    out.push(k, close + 1, .String)
+                    k = close + 1
+                    seg = k
+                    continue
+                }
+                // No later backtick: nothing left to pair with.
+                break
+            }
+            k += 1
+        }
+        out.push(seg, n, .Text)
+    }
+    State.start()
+}
+
+fn is_tag_name(c: u8) -> bool {
+    is_ident_part(c) || c == ':' || c == '-' || c == '.'
+}
+
+/// HTML and XML. Comments, tags and attribute values may span lines.
+fn scan_markup(mut out: Out, b: [u8], state: State) -> State {
+    let n = b.len
+    let i: u64 = 0
+    let in_tag = state.mode == TAG
+    if state.mode == COMMENT {
+        if find_at(b, 0, "-->") is .Some(p) {
+            i = p + 3
+            out.push(0, i, .Comment)
+        } else {
+            out.push(0, n, .Comment)
+            return state
+        }
+    } else if state.mode == TAG_STRING {
+        let (end, closed) = value_end(b, 0, state.quote)
+        out.push(0, end, .String)
+        if !closed {
+            return state
+        }
+        i = end
+        in_tag = true
+    }
+    while i < n {
+        if !in_tag {
+            if b[i] != '<' {
+                let s = i
+                while i < n && b[i] != '<' {
+                    i += 1
+                }
+                out.push(s, i, .Text)
+                continue
+            }
+            if starts_at(b, i, "<!--") {
+                if find_at(b, i + 4, "-->") is .Some(p) {
+                    out.push(i, p + 3, .Comment)
+                    i = p + 3
+                    continue
+                }
+                out.push(i, n, .Comment)
+                return state_of(COMMENT, 0, 1)
+            }
+            out.push(i, i + 1, .Punct)
+            i += 1
+            if at_is(b, i, '/') || at_is(b, i, '!') || at_is(b, i, '?') {
+                out.push(i, i + 1, .Punct)
+                i += 1
+            }
+            let s = i
+            while i < n && is_tag_name(b[i]) {
+                i += 1
+            }
+            out.push(s, i, .Keyword)
+            in_tag = true
+            continue
+        }
+        let c = b[i]
+        let s = i
+        if c == '>' {
+            out.push(i, i + 1, .Punct)
+            i += 1
+            in_tag = false
+        } else if c == '"' || c == '\'' {
+            let (end, closed) = value_end(b, i + 1, c)
+            out.push(s, end, .String)
+            if !closed {
+                return state_of(TAG_STRING, c, 0)
+            }
+            i = end
+        } else if is_ident_start(c) {
+            while i < n && is_tag_name(b[i]) {
+                i += 1
+            }
+            out.push(s, i, .Type)
+        } else {
+            i = char_end(b, i)
+            out.push(s, i, .Punct)
+        }
+    }
+    if in_tag { state_of(TAG, 0, 0) } else { State.start() }
+}
+
+fn value_end(b: [u8], from: u64, quote: u8) -> (u64, bool) {
+    let i = from
+    while i < b.len {
+        if b[i] == quote {
+            return (i + 1, true)
+        }
+        i += 1
+    }
+    (b.len, false)
+}
+
+fn is_log_byte(c: u8) -> bool {
+    is_ident_part(c) || c == '-' || c == '.' || c == '/' || c == '\\' || c == ':' || c == '@'
+        || c == '%' || c == '=' || c == '~' || c == '+'
+}
+
+/// The parts of a log line people scan for: time, level, key=value, paths, numbers.
+fn scan_log(mut out: Out, text: str, b: [u8]) {
+    let n = b.len
+    let i: u64 = 0
+    while i < n {
+        let c = b[i]
+        if is_blank(c) {
+            let s = i
+            while i < n && is_blank(b[i]) {
+                i += 1
+            }
+            out.push(s, i, .Text)
+            continue
+        }
+        if timestamp_end(b, i) is .Some(e) {
+            out.push(i, e, .Comment)
+            i = e
+            continue
+        }
+        // `[tag]` or `[LEVEL]`, at most 48 bytes long.
+        if c == '[' {
+            let limit = std.num.min(i + 48, n)
+            let k = i + 1
+            while k < limit && b[k] != ']' {
+                k += 1
+            }
+            if k < limit {
+                let inner: str = text[i + 1..k].clone()
+                out.push(i, k + 1, word_color(inner.trim()) ?? .Type)
+                i = k + 1
+                continue
+            }
+        }
+        if c == '"' || (c == '\'' && (i == 0 || !is_ident_part(b[i - 1]))) {
+            let k = i + 1
+            while k < n && b[k] != c {
+                if b[k] == '\\' {
+                    k += 1
+                }
+                k += 1
+            }
+            if k < n {
+                out.push(i, k + 1, .String)
+                i = k + 1
+                continue
+            }
+        }
+        if is_log_byte(c) {
+            let s = i
+            while i < n && is_log_byte(b[i]) {
+                i += 1
+            }
+            let eq = s
+            let keyish = true
+            while eq < i && b[eq] != '=' {
+                if !(is_ident_part(b[eq]) || b[eq] == '.' || b[eq] == '-') {
+                    keyish = false
+                }
+                eq += 1
+            }
+            if eq < i && eq > s && keyish {
+                out.push(s, eq, .Key)
+                out.push(eq, eq + 1, .Punct)
+                out.push(eq + 1, i, word_color(text[eq + 1..i]) ?? .Text)
+            } else {
+                out.push(s, i, word_color(text[s..i]) ?? .Text)
+            }
+            continue
+        }
+        let e = char_end(b, i)
+        out.push(i, e, .Punct)
+        i = e
+    }
+}
+
+fn digit_at(b: [u8], k: u64) -> bool {
+    k < b.len && is_digit(b[k])
+}
+
+/// The end of `02:10:06` starting at `k`.
+fn time_end(b: [u8], k: u64) -> Option<u64> {
+    if digit_at(b, k) && digit_at(b, k + 1) && at_is(b, k + 2, ':') && digit_at(b, k + 3)
+        && digit_at(b, k + 4) && at_is(b, k + 5, ':') && digit_at(b, k + 6) && digit_at(b, k + 7) {
+        .Some(k + 8)
+    } else {
+        .None
+    }
+}
+
+/// The end of `2026-12-13 02:10:06(.123)(Z)` or `02:10:06(.123)` starting at `i`.
+fn timestamp_end(b: [u8], i: u64) -> Option<u64> {
+    if !digit_at(b, i) || (i > 0 && is_ident_part(b[i - 1])) {
+        return .None
+    }
+    let end: u64 = 0
+    if digit_at(b, i + 1) && digit_at(b, i + 2) && digit_at(b, i + 3) && at_is(b, i + 4, '-')
+        && digit_at(b, i + 5) && digit_at(b, i + 6) && at_is(b, i + 7, '-') && digit_at(b, i + 8)
+        && digit_at(b, i + 9) {
+        end = i + 10
+        if !(at_is(b, end, ' ') || at_is(b, end, 'T')) {
+            return .Some(end)
+        }
+        let .Some(t) = time_end(b, end + 1) else { return .Some(end) }
+        end = t
+    } else {
+        let .Some(t) = time_end(b, i) else { return .None }
+        end = t
+    }
+    if at_is(b, end, '.') || at_is(b, end, ',') {
+        let k = end + 1
+        while digit_at(b, k) {
+            k += 1
+        }
+        if k > end + 1 {
+            end = k
+        }
+    }
+    if at_is(b, end, 'Z') {
+        end += 1
+    }
+    .Some(end)
+}
+
+/// The kind a word in a log line stands out as.
+fn word_color(word: str) -> Option<Kind> {
+    let len = word.len()
+    while len > 0 {
+        let c = word.byte(len - 1)
+        if c != ':' && c != ',' && c != '.' && c != ';' {
+            break
+        }
+        len -= 1
+    }
+    if len == 0 {
+        return .None
+    }
+    let w: str = word[0..len].clone()
+    // No level is longer than this.
+    if len <= 12 {
+        match ascii_lower(w) {
+            "error" | "err" | "fatal" | "critical" | "crit" | "panic" | "severe" | "fail" | "failed"
+            | "failure" | "exception" | "traceback" | "killed" | "abort" | "aborted" | "denied"
+            | "refused" | "timeout" | "oom" => return .Some(.Error),
+            "warn" | "warning" | "deprecated" | "retry" | "retrying" | "stopped" | "skipped" =>
+                return .Some(.Warn),
+            "info" | "notice" => return .Some(.Func),
+            "debug" | "trace" | "verbose" => return .Some(.Comment),
+            "ok" | "success" | "succeeded" | "done" | "finished" | "passed" | "started" | "ready"
+            | "complete" | "completed" | "connected" => return .Some(.Ok),
+            "true" | "false" | "null" | "none" => return .Some(.Number),
+            _ => {},
+        }
+    }
+    if w.contains("://") {
+        return .Some(.Func)
+    }
+    let c = w.byte(0)
+    if c == '/' || w.starts_with("~/") || w.starts_with("./") || w.starts_with("../")
+        || (len > 2 && is_alpha(c) && w.byte(1) == ':' && w.byte(2) == '\\') {
+        return .Some(.String)
+    }
+    if is_digit(c) || (c == '-' && len > 1 && is_digit(w.byte(1))) {
+        return .Some(.Number)
+    }
+    .None
+}

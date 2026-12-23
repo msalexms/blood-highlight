@@ -1,0 +1,270 @@
+namespace highlight
+
+/// Highlights `src` line by line, checking the span guarantees, and returns for every span
+/// its text and kind.
+fn run(lang: Lang, src: str) -> Vec<(str, Kind)> {
+    let out: Vec<(str, Kind)> = []
+    let state = State.start()
+    for text in src.split("\n") {
+        let (spans, next) = line(lang, text, state)
+        assert covers(text, spans)
+        assert advance(lang, text, state) == next
+        for s in spans {
+            let piece: str = text[s.start..s.end].clone()
+            out.push((piece, s.kind))
+        }
+        state = next
+    }
+    out
+}
+
+/// Spans are contiguous from 0 to the end, not empty and on character boundaries.
+fn covers(text: str, spans: Vec<Span>) -> bool {
+    let at: u64 = 0
+    for s in spans {
+        if s.start != at || s.end <= s.start || s.end > text.len() || !text.is_char_boundary(s.end) {
+            return false
+        }
+        at = s.end
+    }
+    at == text.len()
+}
+
+/// The kind at the first occurrence of `needle` on the line that holds it.
+fn kind_of(lang: Lang, src: str, needle: str) -> Kind {
+    let state = State.start()
+    for text in src.split("\n") {
+        let (spans, next) = line(lang, text, state)
+        let at: u64 = 0
+        while at + needle.len() <= text.len() {
+            if std.text.matches_at(text, at, needle) {
+                for s in spans {
+                    if s.start <= at && at < s.end {
+                        return s.kind
+                    }
+                }
+            }
+            at += 1
+        }
+        state = next
+    }
+    assert false
+    .Text
+}
+
+fn all_langs() -> Vec<Lang> {
+    [
+        .Rust, .Python, .JavaScript, .Json, .Toml, .Yaml, .Shell, .Ini, .Nginx, .Markdown, .Html,
+        .Css, .Go, .C, .Java, .Php, .Sql, .Lua, .Dockerfile, .Make, .Blood, .Generic, .Log, .Plain,
+    ]
+}
+
+test "detects by name" {
+    assert detect("main.rs", "") == .Rust
+    assert detect("C:\\a b\\Main.RS", "") == .Rust
+    assert detect("/x/edit/app.blood", "") == .Blood
+    assert detect("package.blood", "") == .Blood
+    assert detect("Dockerfile", "") == .Dockerfile
+    assert detect("Dockerfile.dev", "") == .Dockerfile
+    assert detect("Makefile", "") == .Make
+    assert detect("nginx.conf", "") == .Nginx
+    assert detect("a.yaml", "") == .Yaml
+    assert detect("go.mod", "") == .Go
+    assert detect("a.tsx", "") == .JavaScript
+    assert detect(".bashrc", "") == .Shell
+    assert detect(".env", "") == .Ini
+    assert detect("a.txt", "#!/bin/sh") == .Plain
+    assert detect("x.log", "") == .Log
+    assert detect("año.md", "") == .Markdown
+}
+
+test "sniffs, then falls back to generic" {
+    assert detect("run", "#!/usr/bin/env python3\nprint(1)") == .Python
+    assert detect("deploy", "#!/bin/bash\nset -e") == .Shell
+    assert detect("data.xyz", "{\"a\": 1}") == .Json
+    assert detect("page", "<?xml version=\"1.0\"?><a/>") == .Html
+    assert detect("x.cfg2", "name: a\nport: 80\ntags:\n  - b\n") == .Yaml
+    assert detect("x.cfg2", "[main]\nkey=1\n") == .Ini
+    assert detect("weird.xyz", "foo bar baz(1) // hi") == .Generic
+    assert detect("empty.xyz", "") == .Generic
+    assert detect("", "\u{feff}  \n") == .Generic
+    assert detect("big", "é".repeat(5000)) == .Generic
+}
+
+test "rust" {
+    let src = "// hi\nfn main() {\n    let s: String = \"x\";\n    run(42, 'c', true);\n}\nfn f<'a>(x: &'a u8) {}"
+    assert kind_of(.Rust, src, "// hi") == .Comment
+    assert kind_of(.Rust, src, "fn main") == .Keyword
+    assert kind_of(.Rust, src, "main") == .Func
+    assert kind_of(.Rust, src, "String") == .Type
+    assert kind_of(.Rust, src, "\"x\"") == .String
+    assert kind_of(.Rust, src, "42") == .Number
+    assert kind_of(.Rust, src, "'c'") == .String
+    assert kind_of(.Rust, src, "true") == .Number
+    assert kind_of(.Rust, src, "'a>") == .Punct
+    assert kind_of(.Rust, src, "u8") == .Text
+}
+
+test "rust nested comments, multi-line and raw strings" {
+    let src = "/* a /* b */\nstill */ let x = 1;\nlet s = \"one\nlet two\";\nlet r = r#\"a \" b\nfn\"# + 2;"
+    assert kind_of(.Rust, src, "still") == .Comment
+    assert kind_of(.Rust, src, "let x") == .Keyword
+    assert kind_of(.Rust, src, "let two") == .String
+    assert kind_of(.Rust, src, "fn\"#") == .String
+    assert kind_of(.Rust, src, "2;") == .Number
+}
+
+test "blood" {
+    let src = "/// doc\n@derive(Copy)\npub fn f(n: u64) -> str needs { S } {\n    let c = '\\n'\n    \"\"\"\n    let inside\n    \"\"\"\n    let r = r\"\\\"\n    x\n}\n/* no */"
+    assert kind_of(.Blood, src, "/// doc") == .Comment
+    assert kind_of(.Blood, src, "@derive") == .Type
+    assert kind_of(.Blood, src, "needs") == .Keyword
+    assert kind_of(.Blood, src, "u64") == .Type
+    assert kind_of(.Blood, src, "'\\n'") == .String
+    assert kind_of(.Blood, src, "let inside") == .String
+    assert kind_of(.Blood, src, "x") == .Text
+    assert kind_of(.Blood, src, "/* no") == .Punct
+}
+
+test "python and toml triple quotes" {
+    let src = "x = \"\"\"doc\ndef no\n\"\"\"\ndef f():\n    return None # c"
+    assert kind_of(.Python, src, "def no") == .String
+    assert kind_of(.Python, src, "def f") == .Keyword
+    assert kind_of(.Python, src, "None") == .Number
+    assert kind_of(.Python, src, "# c") == .Comment
+    let toml = "[package]\nname = '''a\nb = 1\n'''\nn = 2"
+    assert kind_of(.Toml, toml, "[package]") == .Type
+    assert kind_of(.Toml, toml, "name") == .Key
+    assert kind_of(.Toml, toml, "b = 1") == .String
+    assert kind_of(.Toml, toml, "n = 2") == .Key
+}
+
+test "javascript templates, go and c comments" {
+    let js = "const t = `a\nb $${x}`; /* c\n */ let y"
+    assert kind_of(.JavaScript, js, "b $$") == .String
+    assert kind_of(.JavaScript, js, "*/") == .Comment
+    assert kind_of(.JavaScript, js, "let y") == .Keyword
+    assert kind_of(.Go, "func main() {}", "func") == .Keyword
+    assert kind_of(.C, "int x; /* a /* b */ int y;", "int y") == .Keyword
+    assert kind_of(.C, "char *s = \"a\\\nb\"; int z;", "b\"") == .String
+    assert kind_of(.C, "char *s = \"open\nint z;", "int z") == .Keyword
+    assert kind_of(.Java, "public class A {}", "class") == .Keyword
+}
+
+test "data formats and configuration" {
+    assert kind_of(.Json, "{\"a\": \"b\", \"n\": null}", "\"a\"") == .Key
+    assert kind_of(.Json, "{\"a\": \"b\", \"n\": null}", "\"b\"") == .String
+    assert kind_of(.Json, "{\"n\": null}", "null") == .Number
+    assert kind_of(.Yaml, "- name: web # c", "name") == .Key
+    assert kind_of(.Ini, "k = yes\n; c", "yes") == .Number
+    assert kind_of(.Ini, "k = yes\n; c", "; c") == .Comment
+    assert kind_of(.Shell, "echo $${HOME} $$1 $$? 'q'", "echo") == .Keyword
+    assert kind_of(.Shell, "echo $${HOME} $$1 $$? 'q'", "$${HOME}") == .Number
+    assert kind_of(.Nginx, "listen 80;", "listen") == .Keyword
+    assert kind_of(.Dockerfile, "FROM rust:1.80", "FROM") == .Keyword
+    assert kind_of(.Make, ".PHONY: all", ".PHONY") == .Keyword
+    assert kind_of(.Css, "@media screen { a { x: url(y) } }", "@media") == .Keyword
+    assert kind_of(.Css, "/* a\nb */ p {}", "b *") == .Comment
+}
+
+test "sql, lua and php" {
+    assert kind_of(.Sql, "SeLeCt * FROM t -- c", "SeLeCt") == .Keyword
+    assert kind_of(.Sql, "SeLeCt * FROM t -- c", "-- c") == .Comment
+    let lua = "--[[ a\nlocal ]] local x -- y"
+    assert kind_of(.Lua, lua, "local ]]") == .Comment
+    assert kind_of(.Lua, lua, "local x") == .Keyword
+    assert kind_of(.Lua, lua, "-- y") == .Comment
+    assert kind_of(.Php, "$$a = 1; # c", "$$a") == .Number
+    assert kind_of(.Php, "$$a = 1; # c", "# c") == .Comment
+}
+
+test "markdown fences and markup across lines" {
+    let md = "# Title\n> q\n- item `code` x\n```rs\n# not a title\n```\n# Again"
+    assert kind_of(.Markdown, md, "# Title") == .Heading
+    assert kind_of(.Markdown, md, "> q") == .Comment
+    assert kind_of(.Markdown, md, "- item") == .Keyword
+    assert kind_of(.Markdown, md, "`code`") == .String
+    assert kind_of(.Markdown, md, "# not") == .String
+    assert kind_of(.Markdown, md, "# Again") == .Heading
+    let html = "<div class=\"a\nb\" id=x\n  hidden>text<!-- c\nd --><br/>"
+    assert kind_of(.Html, html, "div") == .Keyword
+    assert kind_of(.Html, html, "b\"") == .String
+    assert kind_of(.Html, html, "hidden") == .Type
+    assert kind_of(.Html, html, "text") == .Text
+    assert kind_of(.Html, html, "d -->") == .Comment
+    assert kind_of(.Html, html, "br") == .Keyword
+}
+
+test "logs and generic text" {
+    let log = "2026-12-13 02:10:06.5Z killed job\n[ERROR] worker=3 path=/srv/a.txt took 4.5s \"x y\" stopped: finished http://h"
+    assert kind_of(.Log, log, "2026") == .Comment
+    assert kind_of(.Log, log, "killed") == .Error
+    assert kind_of(.Log, log, "[ERROR]") == .Error
+    assert kind_of(.Log, log, "worker") == .Key
+    assert kind_of(.Log, log, "/srv") == .String
+    assert kind_of(.Log, log, "4.5s") == .Number
+    assert kind_of(.Log, log, "\"x y\"") == .String
+    assert kind_of(.Log, log, "stopped") == .Warn
+    assert kind_of(.Log, log, "finished") == .Ok
+    assert kind_of(.Log, log, "http") == .Func
+    let src = "name \"x\" 42 # note\nrun(7)"
+    assert kind_of(.Generic, src, "\"x\"") == .String
+    assert kind_of(.Generic, src, "42") == .Number
+    assert kind_of(.Generic, src, "# note") == .Comment
+    assert kind_of(.Generic, src, "run") == .Func
+    assert run(.Plain, "fn \"x\" // y").len() == 1
+}
+
+test "stateless languages and empty lines" {
+    for lang in all_langs() {
+        let (spans, _) = line(lang, "", State.start())
+        assert spans.len() == 0
+        if !lang.is_stateful() {
+            assert advance(lang, "/* \" `", State.start()) == State.start()
+        }
+    }
+    // An empty line keeps what is open.
+    let open = advance(.C, "/*", State.start())
+    assert advance(.C, "", open) == open
+}
+
+/// A deterministic mix of the characters that open, close and escape things.
+test "garbage never breaks the span guarantees" {
+    let pieces: Vec<str> = [
+        "\"", "'", "`", "\\", "/", "*", "#", "-", "[", "]", "{", "}", "<", ">", "!", "?", "$$",
+        "r", "b", "a", "Z", "1", "0", ":", "=", ".", " ", "\t", "\r", "\n", "é", "漢", "😀",
+        "\u{feff}", "\u{301}", "\x00", "\x1b", "\x7f", "@", "~", "(", "<!--", "-->", "\"\"\"",
+        "```", "--[[", "2026-12-13", "02:10:06", "r#\"", "$${", "://",
+    ]
+    let seed: u64 = 12345
+    for round in 0..150 {
+        let text = std.bytes.Bytes.new()
+        for _ in 0..(round % 40 + 5) {
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            text.push_str(pieces[(seed / 65536) % pieces.len()])
+        }
+        let src = std.text.from_utf8_lossy(text.view_of())
+        for lang in all_langs() {
+            // `run` asserts coverage, boundaries and that `advance` agrees.
+            let _ = run(lang, src)
+        }
+        // A state left by one language must be harmless in another.
+        let state = State.start()
+        for lang in all_langs() {
+            for part in src.split("\n") {
+                let (spans, next) = line(lang, part, state)
+                assert covers(part, spans)
+                state = next
+            }
+        }
+        let _ = detect(src, src)
+    }
+}
+
+test "long lines are linear enough" {
+    let text = "a \"b\" 1 /* c */ `d` [x] ".repeat(4000)
+    for lang in all_langs() {
+        let (spans, _) = line(lang, text, State.start())
+        assert covers(text, spans)
+    }
+}
