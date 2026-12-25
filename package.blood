@@ -1,6 +1,6 @@
 /// Line-based syntax highlighting: language detection and coloured spans.
 Package {
     name: "highlight"
-    version: "0.1.0"
+    version: "0.1.1"
     src: "."
 }

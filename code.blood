@@ -38,7 +38,7 @@ fn rules(l: Lang) -> Rules {
         .Python => { r.hash = true; r.triple = true },
         .JavaScript => { r.slashes = true; r.block = true; r.backtick = true },
         .Go => { r.slashes = true; r.block = true; r.backtick = true },
-        .Json => { r.single_quote = false; r.keys = COLON_KEYS },
+        .Json => { r.slashes = true; r.block = true; r.single_quote = false; r.keys = COLON_KEYS },
         .Toml => { r.hash = true; r.triple = true; r.keys = EQ_KEYS; r.sections = true },
         .Yaml => { r.hash = true; r.keys = COLON_KEYS },
         .Shell => { r.hash = true; r.dollar = true },
@@ -135,7 +135,7 @@ fn scan_code(mut out: Out, lang: Lang, text: str, b: [u8], state: State) -> Stat
             i = end
             continue
         }
-        if (r.hash && c == '#') || (r.semicolon && c == ';') || (r.slashes && c == '/' && at_is(b, i + 1, '/'))
+        if (r.hash && c == '#') || (r.semicolon && c == ';') || (r.slashes && c == '/' && at_is(b, i + 1, '/') && !(lang == .Css && i > 0 && b[i - 1] == ':'))
             || (r.dashes && c == '-' && at_is(b, i + 1, '-')) {
             out.push(i, n, .Comment)
             break

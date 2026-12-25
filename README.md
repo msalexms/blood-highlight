@@ -25,7 +25,7 @@ In your `package.blood`:
 
 ```blood
 deps: [
-    Dep { name: "highlight", source: .Git { url: "https://github.com/msalexms/blood-highlight", tag: "v0.1.0" } }
+    Dep { name: "highlight", source: .Git { url: "https://github.com/msalexms/blood-highlight", tag: "v0.1.1" } }
 ]
 ```
 
@@ -75,8 +75,7 @@ Linux and Windows. It is plain Blood with no calls to the system; CI runs the te
 - Markdown fences are not highlighted in their own language.
 - Shell, SQL and YAML strings and here-documents are not followed onto the next line (a trailing backslash is).
 - `<script>` and `<style>` contents are coloured as markup text.
-- Comments in JSON with comments (`.jsonc`, `.json5`) are not coloured as such.
-- In CSS, `//` colours the rest of the line as a comment, also inside an unquoted URL.
+- In CSS, `//` colours the rest of the line as a comment, as in SCSS and Less, unless a `:` goes before it, as in a URL.
 
 ## Development
 

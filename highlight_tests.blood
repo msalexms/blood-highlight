@@ -165,6 +165,11 @@ test "data formats and configuration" {
     assert kind_of(.Make, ".PHONY: all", ".PHONY") == .Keyword
     assert kind_of(.Css, "@media screen { a { x: url(y) } }", "@media") == .Keyword
     assert kind_of(.Css, "/* a\nb */ p {}", "b *") == .Comment
+    assert kind_of(.Css, "a { x: url(https://b.c/d); y: z }", "y: z") != .Comment
+    assert kind_of(.Css, "$$x: 1; // why", "why") == .Comment
+    assert kind_of(.Json, "{ \"a\": 1, // why\n\"b\": 2 }", "why") == .Comment
+    assert kind_of(.Json, "{ /* one\ntwo */ \"b\": 2 }", "two") == .Comment
+    assert kind_of(.Json, "{\"a\": \"http://b\"}", "http") == .String
 }
 
 test "sql, lua and php" {
